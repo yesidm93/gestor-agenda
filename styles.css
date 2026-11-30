@@ -939,3 +939,12 @@ body.arrastrando-tarjeta .tablero { scroll-snap-type: none; }
 .columna { display: flex; flex-direction: column; }
 
 @media (min-width: 900px) { .columna { flex: 1 1 0; min-width: 250px; } }
+
+/* Deudas: resumen dentro de la ventana */
+.nota-deudas { margin: 10px 0 0; }
+.resumen-deuda { display: grid; gap: 6px; margin: 0; }
+.resumen-deuda div { display: flex; justify-content: space-between; gap: 12px; }
+.resumen-deuda dt { color: var(--grafito); }
+.resumen-deuda dd { margin: 0; font-weight: 700; text-align: right; }
+.resumen-deuda dd small { font-weight: 400; color: var(--grafito); }
+.resumen-deuda .saldo { border-top: 1px solid var(--linea); padding-top: 6px; font-size: 1.05rem; }

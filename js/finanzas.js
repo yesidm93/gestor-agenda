@@ -43,8 +43,13 @@ export function resumenMes(movs, mes) {
 }
 
 // ---------------- Deudas ----------------
+// Una deuda = valor inicial + cargos nuevos (p. ej. compras con la tarjeta) − abonos.
+// Las deudas no afectan el Disponible ni los gastos del mes, salvo que el usuario lo marque en un abono.
 export const abonado = d => (d.abonos || []).reduce((s, a) => s + (Number(a.monto) || 0), 0);
-export const saldo = d => Math.max(0, (Number(d.monto) || 0) - abonado(d));
+export const cargado = d => (d.cargos || []).reduce((s, c) => s + (Number(c.monto) || 0), 0);
+export const totalDeuda = d => (Number(d.monto) || 0) + cargado(d);
+export const saldo = d => Math.max(0, totalDeuda(d) - abonado(d));
+export const cupoDisponible = d => (d.cupo ? Math.max(0, d.cupo - saldo(d)) : null);
 export const saldada = d => saldo(d) === 0;
 export const deudaVencida = d => !saldada(d) && d.vence && d.vence < hoy();
 export const venceProntoDeuda = d => !saldada(d) && d.vence && d.vence >= hoy() && d.vence <= addDays(hoy(), 7);

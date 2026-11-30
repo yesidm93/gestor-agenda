@@ -987,8 +987,9 @@ function htmlMes(movs) {
 }
 
 function htmlDeuda(d) {
-  const total = Number(d.monto) || 0;
+  const total = fin.totalDeuda(d);
   const pagado = fin.abonado(d);
+  const cupo = fin.cupoDisponible(d);
   const venc = fin.deudaVencida(d);
   return `<li class="deuda${fin.saldada(d) ? ' saldada' : ''}">
     <button class="deuda-info" data-accion="abrir-deuda" data-id="${d.id}">
@@ -996,9 +997,10 @@ function htmlDeuda(d) {
       ${d.concepto ? `<small>${esc(d.concepto)}</small>` : ''}
       <span class="deuda-saldo">${fin.saldada(d) ? 'Saldada' : `${fin.pesos(fin.saldo(d))} <small>de ${fin.pesos(total)}</small>`}</span>
       <span class="progreso"><span style="width:${total ? Math.min(100, (pagado / total) * 100) : 0}%"></span></span>
+      ${cupo !== null ? `<small>Cupo disponible: ${fin.pesos(cupo)}</small>` : ''}
       ${d.vence && !fin.saldada(d) ? `<small class="${venc ? 'meta-vencida' : ''}">${venc ? 'Venció' : 'Vence'} ${fechaAmigable(d.vence).toLowerCase()}</small>` : ''}
     </button>
-    ${fin.saldada(d) ? '' : `<button class="btn" data-accion="abonar" data-id="${d.id}">${d.sentido === 'debo' ? 'Abonar' : 'Recibí un pago'}</button>`}
+    <button class="btn" data-accion="abonar" data-id="${d.id}">Registrar</button>
   </li>`;
 }
 
@@ -1016,7 +1018,8 @@ function htmlDeudas(deudas) {
         ${ui.verSaldadas ? `<ul class="lista-deudas">${listas.map(htmlDeuda).join('')}</ul>` : ''}` : ''}
     </section>`;
   };
-  return `<div class="fin-columnas deudas">
+  return `<p class="ayuda nota-deudas">Las deudas llevan su propia cuenta: abonos y nuevos cargos no cambian tu Disponible ni tus gastos del mes.</p>
+  <div class="fin-columnas deudas">
     ${grupo('debo', 'Lo que debo', 'No tienes deudas pendientes.')}
     ${grupo('meDeben', 'Lo que me deben', 'Nadie te debe dinero.')}
   </div>
@@ -1163,44 +1166,69 @@ function abrirDeuda(id) {
       </div>
       <label class="campo"><span>Persona o entidad</span><input name="persona" required value="${esc(d.persona)}" placeholder="Banco, tarjeta de crédito, Juan…" autocomplete="off"></label>
       <label class="campo"><span>Concepto</span><input name="concepto" value="${esc(d.concepto)}" placeholder="Préstamo, compra a cuotas…" autocomplete="off"></label>
-      <label class="campo"><span>Valor total</span><input name="monto" class="monto-grande" inputmode="numeric" data-monto required value="${d.monto ? fin.numero(d.monto) : ''}" placeholder="$ 0" autocomplete="off"></label>
+      <label class="campo"><span>${id ? 'Valor inicial' : 'Lo que se debe hoy'}</span><input name="monto" class="monto-grande" inputmode="numeric" data-monto required value="${d.monto ? fin.numero(d.monto) : ''}" placeholder="$ 0" autocomplete="off"></label>
       <div class="fila-campos">
         <label class="campo"><span>Desde</span><input type="date" name="fecha" value="${d.fecha || ''}"></label>
         <label class="campo"><span>Fecha límite</span><input type="date" name="vence" value="${d.vence || ''}"></label>
       </div>
-      ${id && d.abonos?.length ? `<section class="subseccion"><h3>Abonos · ${fin.pesos(fin.abonado(d))}</h3>
-        <ul class="lista-abonos">${d.abonos.slice().sort((a, b) => b.fecha.localeCompare(a.fecha)).map(a => `<li>
-          <span>${fechaAmigable(a.fecha)}${a.nota ? ' · ' + esc(a.nota) : ''}</span><b>${fin.pesos(a.monto)}</b>
-          <button type="button" class="btn-icono" data-accion="borrar-abono" data-id="${d.id}" data-valor="${a.id}" aria-label="Borrar abono">${I.cerrar}</button></li>`).join('')}</ul>
-        <p class="ayuda">Saldo pendiente: <b>${fin.pesos(fin.saldo(d))}</b></p></section>` : ''}
+      <label class="campo"><span>Cupo total (opcional, para tarjetas)</span><input name="cupo" inputmode="numeric" data-monto value="${d.cupo ? fin.numero(d.cupo) : ''}" placeholder="$ 0" autocomplete="off"></label>
+      ${id ? htmlHistorialDeuda(d) : ''}
       <footer class="dlg-pie">
         ${id ? `<button type="button" class="btn btn-peligro" data-accion="eliminar-deuda" data-id="${d.id}">${I.basura}Eliminar</button>` : ''}
         <span class="separador"></span>
-        ${id && !fin.saldada(d) ? `<button type="button" class="btn" data-accion="abonar" data-id="${d.id}">${d.sentido === 'debo' ? 'Abonar' : 'Recibí un pago'}</button>` : ''}
+        ${id ? `<button type="button" class="btn" data-accion="abonar" data-id="${d.id}">Registrar abono o cargo</button>` : ''}
         <button type="submit" class="btn btn-primario">${id ? 'Guardar cambios' : 'Crear deuda'}</button>
       </footer>
     </form>`);
   if (!id) setTimeout(() => $('#dlg input[name=persona]')?.focus(), 50);
 }
 
-function abrirAbono(id) {
+/** Historial de la deuda: cargos (suben el saldo) y abonos (lo bajan), del más reciente al más antiguo */
+function htmlHistorialDeuda(d) {
+  const debo = d.sentido === 'debo';
+  const items = [
+    ...(d.cargos || []).map(c => ({ ...c, tipo: 'cargo' })),
+    ...(d.abonos || []).map(a => ({ ...a, tipo: 'abono' })),
+  ].sort((a, b) => b.fecha.localeCompare(a.fecha) || (b.creado || 0) - (a.creado || 0));
+  return `<section class="subseccion">
+    <dl class="resumen-deuda">
+      <div><dt>Valor inicial</dt><dd>${fin.pesos(d.monto)}</dd></div>
+      ${d.cargos?.length ? `<div><dt>${debo ? 'Nuevos cargos' : 'Préstamos nuevos'}</dt><dd class="monto-gasto">+${fin.pesos(fin.cargado(d))}</dd></div>` : ''}
+      <div><dt>${debo ? 'Abonos' : 'Pagos recibidos'}</dt><dd class="monto-ingreso">−${fin.pesos(fin.abonado(d))}</dd></div>
+      <div class="saldo"><dt>Saldo</dt><dd>${fin.pesos(fin.saldo(d))}</dd></div>
+      ${d.cupo ? `<div><dt>Cupo disponible</dt><dd>${fin.pesos(fin.cupoDisponible(d))} <small>de ${fin.pesos(d.cupo)}</small></dd></div>` : ''}
+    </dl>
+    ${items.length ? `<h3>Movimientos</h3><ul class="lista-abonos">${items.map(m => `<li>
+      <span>${fechaAmigable(m.fecha)} · ${m.tipo === 'cargo' ? (debo ? 'Cargo' : 'Préstamo') : (debo ? 'Abono' : 'Pago')}${m.nota ? ' · ' + esc(m.nota) : ''}${m.movimientoId ? ' · <i>en gastos e ingresos</i>' : ''}</span>
+      <b class="${m.tipo === 'cargo' ? 'monto-gasto' : 'monto-ingreso'}">${m.tipo === 'cargo' ? '+' : '−'}${fin.pesos(m.monto)}</b>
+      <button type="button" class="btn-icono" data-accion="${m.tipo === 'cargo' ? 'borrar-cargo' : 'borrar-abono'}" data-id="${d.id}" data-valor="${m.id}" aria-label="Borrar">${I.cerrar}</button></li>`).join('')}</ul>` : ''}
+  </section>`;
+}
+
+function abrirAbono(id, modo = 'abono') {
   const d = db.obtener('deudas', id);
   if (!d) return;
   const debo = d.sentido === 'debo';
+  const txt = debo ? { abono: 'Abono', cargo: 'Nuevo cargo' } : { abono: 'Pago recibido', cargo: 'Le presté más' };
   abrirDialogo(`
     <form method="dialog" class="formulario" data-form="abono" data-id="${d.id}">
-      <header class="dlg-cabecera"><h2>${debo ? 'Abono a' : 'Pago de'} ${esc(d.persona)}</h2>
+      <header class="dlg-cabecera"><h2>${esc(d.persona)}</h2>
         <button type="button" class="btn-icono" data-accion="cerrar-dialogo" aria-label="Cerrar">${I.cerrar}</button></header>
-      <p class="ayuda">Saldo pendiente: <b>${fin.pesos(fin.saldo(d))}</b></p>
-      <label class="campo"><span>Valor</span><input name="monto" class="monto-grande" inputmode="numeric" data-monto required value="${fin.numero(fin.saldo(d))}" autocomplete="off"></label>
+      <p class="ayuda">Saldo actual: <b>${fin.pesos(fin.saldo(d))}</b>${d.cupo ? ` · Cupo disponible: <b>${fin.pesos(fin.cupoDisponible(d))}</b>` : ''}</p>
+      <div class="segmentado" role="radiogroup" aria-label="Tipo de movimiento">
+        <label><input type="radio" name="modo" value="abono" data-cambio="modo-deuda" ${modo === 'abono' ? 'checked' : ''}><span>${txt.abono}</span></label>
+        <label><input type="radio" name="modo" value="cargo" data-cambio="modo-deuda" ${modo === 'cargo' ? 'checked' : ''}><span>${txt.cargo}</span></label>
+      </div>
+      <label class="campo"><span>Valor</span><input name="monto" class="monto-grande" inputmode="numeric" data-monto required value="${modo === 'abono' && fin.saldo(d) ? fin.numero(fin.saldo(d)) : ''}" placeholder="$ 0" autocomplete="off"></label>
       <div class="fila-campos">
         <label class="campo"><span>Fecha</span><input type="date" name="fecha" value="${hoy()}"></label>
-        <label class="campo"><span>Nota</span><input name="nota" placeholder="Cuota 3, transferencia…" autocomplete="off"></label>
+        <label class="campo"><span>Nota</span><input name="nota" placeholder="${debo ? 'Mercado, cuota 3, transferencia…' : 'Transferencia, efectivo…'}" autocomplete="off"></label>
       </div>
-      <label class="casilla"><input type="checkbox" name="registrar" checked><span>Registrar también como ${debo ? 'gasto' : 'ingreso'} del mes</span></label>
+      <label class="casilla registrar-balance" ${modo === 'cargo' ? 'hidden' : ''}><input type="checkbox" name="registrar"><span>También registrarlo en Gastos e ingresos (cambia tu Disponible)</span></label>
+      <p class="ayuda">Esto solo cambia el saldo de la deuda; tu balance general no se toca.</p>
       <footer class="dlg-pie"><span class="separador"></span>
         <button type="button" class="btn" data-accion="cerrar-dialogo">Cancelar</button>
-        <button type="submit" class="btn btn-primario">Guardar ${debo ? 'abono' : 'pago'}</button></footer>
+        <button type="submit" class="btn btn-primario">Guardar</button></footer>
     </form>`);
   setTimeout(() => { const i = $('#dlg input[name=monto]'); i?.focus(); i?.select(); }, 50);
 }
@@ -2224,6 +2252,13 @@ async function alHacerClic(ev) {
       if (ab.movimientoId) await db.eliminar('movimientos', ab.movimientoId);
       return abrirDeuda(id);
     }
+    case 'borrar-cargo': {
+      const d = db.obtener('deudas', id);
+      const c = (d.cargos || []).find(x => x.id === valor);
+      if (!c || !confirm(`¿Borrar el cargo de ${fin.pesos(c.monto)}?`)) return;
+      await db.guardar('deudas', { ...d, cargos: d.cargos.filter(x => x.id !== valor) });
+      return abrirDeuda(id);
+    }
     case 'eliminar-deuda': {
       cerrarDialogo();
       await db.eliminar('deudas', id);
@@ -2362,7 +2397,7 @@ document.addEventListener('submit', async ev => {
     if (!monto) return toast('Escribe el valor total.');
     const previa = db.obtener('deudas', f.dataset.id) || { id: f.dataset.id, abonos: [] };
     cerrarDialogo();
-    const d = { ...previa, sentido: fd.get('sentido'), persona: fd.get('persona').trim(), concepto: fd.get('concepto').trim(), monto, fecha: fd.get('fecha') || hoy(), vence: fd.get('vence') || '' };
+    const d = { ...previa, sentido: fd.get('sentido'), persona: fd.get('persona').trim(), concepto: fd.get('concepto').trim(), monto, fecha: fd.get('fecha') || hoy(), vence: fd.get('vence') || '', cupo: fin.leerMonto(fd.get('cupo')) || 0 };
     await db.guardar('deudas', d);
     ui.fpestana = 'deudas';
     if (ui.vista === 'finanzas') render();
@@ -2374,7 +2409,14 @@ document.addEventListener('submit', async ev => {
     const monto = fin.leerMonto(fd.get('monto'));
     if (!monto) return toast('Escribe el valor.');
     const debo = d.sentido === 'debo';
-    const abono = { id: uid(), fecha: fd.get('fecha') || hoy(), monto, nota: fd.get('nota').trim() };
+    if (fd.get('modo') === 'cargo') {
+      const cargo = { id: uid(), fecha: fd.get('fecha') || hoy(), monto, nota: fd.get('nota').trim(), creado: Date.now() };
+      cerrarDialogo();
+      const nueva = await db.guardar('deudas', { ...d, cargos: [...(d.cargos || []), cargo] });
+      return toast(`${debo ? 'Cargo' : 'Préstamo'} de ${fin.pesos(monto)} agregado. Saldo: ${fin.pesos(fin.saldo(nueva))}`);
+    }
+    if (monto > fin.saldo(d)) return toast(`El valor supera el saldo (${fin.pesos(fin.saldo(d))}).`);
+    const abono = { id: uid(), fecha: fd.get('fecha') || hoy(), monto, nota: fd.get('nota').trim(), creado: Date.now() };
     if (fd.get('registrar') === 'on') {
       const mov = { id: uid(), clase: debo ? 'gasto' : 'ingreso', monto, fecha: abono.fecha, categoria: debo ? 'Deudas' : 'Cobro de deuda',
         descripcion: `${debo ? 'Abono a' : 'Pago de'} ${d.persona}${abono.nota ? ' · ' + abono.nota : ''}`, deudaId: d.id };
@@ -2383,7 +2425,7 @@ document.addEventListener('submit', async ev => {
     }
     cerrarDialogo();
     const nueva = await db.guardar('deudas', { ...d, abonos: [...(d.abonos || []), abono] });
-    return toast(fin.saldada(nueva) ? `¡Deuda con ${d.persona} saldada!` : `Abono guardado. Saldo: ${fin.pesos(fin.saldo(nueva))}`);
+    return toast(fin.saldada(nueva) ? `¡Deuda con ${d.persona} saldada!` : `${debo ? 'Abono' : 'Pago'} guardado. Saldo: ${fin.pesos(fin.saldo(nueva))}`);
   }
   if (tipo === 'pegar') {
     const notas = imp.dividirTexto(new FormData(f).get('texto'));
@@ -2462,6 +2504,14 @@ document.addEventListener('change', async ev => {
   if (c === 'cuaderno-nota') { const n = db.obtener('notas', ui.notaId); await db.guardar('notas', { ...n, areaId: t.value || null }, { silencioso: true }); }
   if (c === 'modo-tareas') { localStorage.setItem('ga-tareas-modo', t.value); render(); }
   if (c === 'tema') { localStorage.setItem('ga-tema', t.value); aplicarTema(t.value); }
+  if (c === 'modo-deuda') {
+    const cargo = t.value === 'cargo';
+    const caja = $('#dlg .registrar-balance');
+    if (caja) { caja.hidden = cargo; if (cargo) caja.querySelector('input').checked = false; }
+    const inp = $('#dlg input[name=monto]');
+    const d = db.obtener('deudas', $('#dlg form').dataset.id);
+    if (inp && d) { inp.value = cargo ? '' : (fin.saldo(d) ? fin.numero(fin.saldo(d)) : ''); inp.focus(); }
+  }
   if (c === 'tipo-aporte') { const e = $('#txt-registrar'); if (e) e.textContent = t.value === 'agregar' ? 'Descontarlo del disponible (se registra como gasto «Ahorro»)' : 'Sumarlo al disponible (se registra como ingreso)'; }
   if (c === 'clase-mov') { const sel = $('#dlg select[name=categoria]'); if (sel) sel.innerHTML = opcionesCategorias(t.value); }
 });
