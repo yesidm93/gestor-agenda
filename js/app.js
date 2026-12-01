@@ -1125,7 +1125,13 @@ function abrirAporte(id) {
 //  Categorías de gastos e ingresos (editables; se guardan como movimientos
 //  de clase 'categoria' para que se sincronicen sin cambiar la base de datos)
 // ---------------------------------------------------------------------
+const hayCategoriasGuardadas = () => db.lista('movimientos', { incluirEliminados: true }).some(m => m.clase === 'categoria');
+const categoriasPredeterminadas = tipo => (tipo === 'ingreso' ? fin.CATEGORIAS_INGRESO : fin.CATEGORIAS_GASTO)
+  .map((nombre, i) => ({ id: null, clase: 'categoria', tipoCat: tipo, nombre, color: COLORES[i % COLORES.length], orden: i }));
 function categoriasFin(tipo) {
+  // Mientras no se haya editado nada se muestran las predeterminadas sin guardarlas,
+  // así un dispositivo nuevo no las duplica antes de sincronizar.
+  if (!hayCategoriasGuardadas()) return categoriasPredeterminadas(tipo);
   const vistos = new Set();
   return db.lista('movimientos').filter(m => m.clase === 'categoria' && m.tipoCat === tipo)
     .sort((a, b) => (a.orden ?? 0) - (b.orden ?? 0) || (a.creadoEn || 0) - (b.creadoEn || 0))
@@ -1135,13 +1141,13 @@ const nombresCategorias = tipo => categoriasFin(tipo).map(c => c.nombre);
 const colorDeCategoria = (nombre, tipo = 'gasto') => categoriasFin(tipo).find(c => norm(c.nombre) === norm(nombre))?.color || null;
 
 /** Crea las categorías iniciales una sola vez y quita repetidas (p. ej. creadas en dos dispositivos) */
-async function prepararCategoriasFin() {
-  const todas = db.lista('movimientos').filter(m => m.clase === 'categoria');
-  if (!todas.length && !localStorage.getItem('ga-catfin-v1')) {
-    const crear = (lista, tipo) => lista.map((nombre, i) => ({ id: uid(), clase: 'categoria', tipoCat: tipo, nombre, color: COLORES[i % COLORES.length], orden: i, fecha: hoy(), monto: 0 }));
-    await db.guardarVarios('movimientos', [...crear(fin.CATEGORIAS_GASTO, 'gasto'), ...crear(fin.CATEGORIAS_INGRESO, 'ingreso')]);
+async function prepararCategoriasFin({ sembrar = false } = {}) {
+  if (!hayCategoriasGuardadas()) {
+    if (!sembrar) return;
+    const crear = tipo => categoriasPredeterminadas(tipo).map(c => ({ ...c, id: uid(), fecha: hoy(), monto: 0 }));
+    await db.guardarVarios('movimientos', [...crear('gasto'), ...crear('ingreso')]);
   }
-  localStorage.setItem('ga-catfin-v1', '1');
+  const todas = db.lista('movimientos').filter(m => m.clase === 'categoria');
   const vistos = new Map(), sobran = [];
   for (const c of todas.sort((a, b) => (a.creadoEn || 0) - (b.creadoEn || 0))) {
     const k = c.tipoCat + '|' + norm(c.nombre);
@@ -1160,6 +1166,7 @@ function opcionesCategorias(clase, actual) {
 async function crearCategoriaFin(tipo, nombre, color = null) {
   nombre = String(nombre || '').trim();
   if (!nombre) return null;
+  await prepararCategoriasFin({ sembrar: true });
   const existe = categoriasFin(tipo).find(c => norm(c.nombre) === norm(nombre));
   if (existe) return existe.nombre;
   const usados = new Set(categoriasFin(tipo).map(c => c.color));
@@ -1167,8 +1174,9 @@ async function crearCategoriaFin(tipo, nombre, color = null) {
   return nombre;
 }
 
-function abrirCategoriasFin(tipo = ui.tipoCatFin || 'gasto') {
+async function abrirCategoriasFin(tipo = ui.tipoCatFin || 'gasto') {
   ui.tipoCatFin = tipo;
+  await prepararCategoriasFin({ sembrar: true });
   const cats = categoriasFin(tipo);
   const usos = new Map();
   for (const m of fin.reales(db.lista('movimientos'))) if (m.clase === tipo) usos.set(norm(m.categoria), (usos.get(norm(m.categoria)) || 0) + 1);
