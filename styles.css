@@ -956,3 +956,22 @@ body.arrastrando-tarjeta .tablero { scroll-snap-type: none; }
 .catfin-item span { flex: 1; }
 .catfin-item small { color: var(--grafito); font-size: var(--t-xs); }
 .catfin-item svg { width: 16px; height: 16px; color: var(--grafito); }
+
+/* Periodo en finanzas: mes, semana o rango */
+.periodo-fin { margin: 14px 0 0; }
+.periodo-fin .segmentado span { padding: 6px 14px; }
+.mes-nav h2 small { display: block; font-family: var(--f-texto, inherit); font-size: var(--t-xs); font-weight: 600; color: var(--grafito); letter-spacing: 0; }
+.rango-fechas { display: flex; gap: 10px; flex-wrap: wrap; margin: 12px 0 6px; }
+.rango-fechas .campo { flex: 1 1 140px; min-width: 0; margin: 0; }
+.rango-fechas input { width: 100%; min-width: 0; }
+.rango-rapido { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 6px; }
+.rango-titulo { margin: 6px 0 4px; color: var(--grafito); font-size: var(--t-s); }
+.rango-titulo b { color: var(--tinta); font-size: var(--t-m, 1rem); }
+@media (max-width: 600px) {
+  .periodo-fin { margin-top: 10px; }
+  .periodo-fin .segmentado { width: 100%; flex-wrap: nowrap; }
+  .periodo-fin .segmentado label { flex: 1; }
+  .periodo-fin .segmentado span { padding: 6px 4px; text-align: center; white-space: nowrap; }
+  .rango-fechas { gap: 8px; }
+  .rango-fechas .campo { flex-basis: 0; }
+}

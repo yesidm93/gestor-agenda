@@ -32,14 +32,34 @@ export function nombreMes(mes) {
 /** Solo gastos e ingresos (excluye el registro de saldo inicial) */
 export const reales = movs => movs.filter(m => m.clase === 'gasto' || m.clase === 'ingreso');
 
-export function resumenMes(movs, mes) {
-  const delMes = reales(movs).filter(m => mesDe(m.fecha) === mes);
+export const resumenMes = (movs, mes) => resumenRango(movs, `${mes}-01`, ultimoDiaMes(mes));
+
+/** Ingresos, gastos y gastos por categoría entre dos fechas (incluidas) */
+export function resumenRango(movs, desde, hasta) {
+  const delMes = reales(movs).filter(m => m.fecha >= desde && m.fecha <= hasta);
   const ingresos = delMes.filter(m => m.clase === 'ingreso').reduce((s, m) => s + m.monto, 0);
   const gastos = delMes.filter(m => m.clase === 'gasto').reduce((s, m) => s + m.monto, 0);
   const porCategoria = new Map();
   for (const m of delMes.filter(m => m.clase === 'gasto')) porCategoria.set(m.categoria || 'Otros', (porCategoria.get(m.categoria || 'Otros') || 0) + m.monto);
   const categorias = [...porCategoria].sort((a, b) => b[1] - a[1]);
   return { delMes, ingresos, gastos, balance: ingresos - gastos, categorias };
+}
+
+// ---------------- Semanas y rangos ----------------
+/** Lunes de la semana de la fecha */
+export function inicioSemana(ymd) {
+  const d = parseYmd(ymd);
+  return addDays(ymd, -((d.getDay() + 6) % 7));
+}
+export const addDias = addDays;
+export const diasEntre = (a, b) => Math.round((parseYmd(b) - parseYmd(a)) / 864e5);
+const fmtDiaMes = new Intl.DateTimeFormat('es-CO', { day: 'numeric', month: 'short' });
+const diaMes = ymd => fmtDiaMes.format(parseYmd(ymd)).replace(/\./g, '').replace(' de ', ' ');
+/** «30 nov – 6 dic 2026» */
+export function nombreRango(desde, hasta) {
+  if (desde === hasta) return `${diaMes(desde)} ${desde.slice(0, 4)}`;
+  const mismoAnio = desde.slice(0, 4) === hasta.slice(0, 4);
+  return `${diaMes(desde)}${mismoAnio ? '' : ' ' + desde.slice(0, 4)} – ${diaMes(hasta)} ${hasta.slice(0, 4)}`;
 }
 
 // ---------------- Deudas ----------------
@@ -76,17 +96,19 @@ export function saldoBase(movs) {
   return movs.filter(m => m.clase === 'base').sort((a, b) => b.fecha.localeCompare(a.fecha) || (b.creadoEn || 0) - (a.creadoEn || 0))[0] || null;
 }
 
-const ultimoDiaMes = mes => { const [y, m] = mes.split('-').map(Number); return `${mes}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`; };
+export const ultimoDiaMes = mes => { const [y, m] = mes.split('-').map(Number); return `${mes}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`; };
 
 /**
  * Dinero disponible al final del mes (o hoy, si es el mes actual):
  * saldo inicial + ingresos − gastos registrados después de fijarlo.
  * Devuelve null si el mes es anterior al saldo inicial o no hay saldo inicial.
  */
-export function disponible(movs, mes) {
+export const disponible = (movs, mes) => disponibleAl(movs, mes === mesActual() ? hoy() : ultimoDiaMes(mes));
+
+/** Dinero disponible al final del día indicado (null si es anterior al saldo inicial) */
+export function disponibleAl(movs, hasta) {
   const base = saldoBase(movs);
   if (!base) return null;
-  const hasta = mes === mesActual() ? hoy() : ultimoDiaMes(mes);
   if (hasta < base.fecha) return null;
   let total = Number(base.monto) || 0;
   for (const m of reales(movs)) {

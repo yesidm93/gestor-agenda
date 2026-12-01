@@ -15,3 +15,4 @@ PWA personal (tareas en tablero, recordatorios, notas, finanzas) publicada con G
 - Plantilla de apuntes de clase: nota oculta con `plantilla: 'clase'`; usar `notasReales()` para listar notas.
 - Diseño móvil compacto (bloque "CELULAR" al final de `styles.css`); probar en 360 px y 393 px de ancho sin desbordes horizontales.
 - Categorías de finanzas: movimientos con `clase: 'categoria'` (`tipoCat`, `nombre`, `color`, `orden`); `fin.reales()` las excluye de sumas. Usar `categoriasFin(tipo)`; mientras no haya ninguna guardada se muestran las predeterminadas sin guardar.
+- Gastos e ingresos se ven por periodo (`ui.fperiodo`: mes › semana de lunes a domingo › rango de fechas; se recuerda en localStorage). Usar `periodoFin()` y `fin.resumenRango()` / `fin.disponibleAl()` en vez de cálculos por mes.

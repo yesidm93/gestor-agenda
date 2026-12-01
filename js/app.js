@@ -40,6 +40,9 @@ const ui = {
   verHechasHoy: false,
   vistaPrevia: false,
   fmes: fin.mesActual(),
+  fperiodo: localStorage.getItem('ga-fperiodo') || 'mes',
+  fsemana: fin.inicioSemana(hoy()),
+  frango: (() => { try { const r = JSON.parse(localStorage.getItem('ga-frango')); if (r?.desde && r?.hasta) return r; } catch {} return { desde: fin.mesActual() + '-01', hasta: hoy() }; })(),
   fpestana: 'mes',
   verSaldadas: false,
   desplegadas: new Set(),
@@ -923,17 +926,75 @@ function vistaFinanzas() {
     ${ui.fpestana === 'deudas' ? htmlDeudas(deudas) : ui.fpestana === 'ahorros' ? htmlAhorros(ahorros) : htmlMes(movs)}`;
 }
 
-function htmlMes(movs) {
+function fijarRango(desde, hasta) {
+  if (desde > hasta) [desde, hasta] = [hasta, desde];
+  ui.frango = { desde, hasta };
+  localStorage.setItem('ga-frango', JSON.stringify(ui.frango));
+}
+
+/** Periodo que se está viendo en Gastos e ingresos: mes, semana o rango de fechas */
+function periodoFin() {
+  const h = hoy();
+  if (ui.fperiodo === 'semana') {
+    const desde = ui.fsemana, hasta = fin.addDias(desde, 6);
+    return { modo: 'semana', desde, hasta, titulo: fin.nombreRango(desde, hasta), de: 'de la semana', este: 'esta semana',
+      ant: [fin.addDias(desde, -7), fin.addDias(desde, -1)], antTxt: 'la semana anterior',
+      esActual: desde === fin.inicioSemana(h), irActual: 'Ir a esta semana', archivo: `semana-${desde}` };
+  }
+  if (ui.fperiodo === 'rango') {
+    const { desde, hasta } = ui.frango, n = fin.diasEntre(desde, hasta) + 1;
+    return { modo: 'rango', desde, hasta, titulo: fin.nombreRango(desde, hasta), dias: n, de: 'del periodo', este: 'en estas fechas',
+      ant: [fin.addDias(desde, -n), fin.addDias(desde, -1)], antTxt: n === 1 ? 'el día anterior' : `los ${n} días anteriores`, archivo: `${desde}_a_${hasta}` };
+  }
   const mes = ui.fmes;
-  const r = fin.resumenMes(movs, mes);
+  return { modo: 'mes', desde: `${mes}-01`, hasta: fin.ultimoDiaMes(mes), titulo: fin.nombreMes(mes), de: 'del mes', este: 'este mes',
+    ant: [`${fin.moverMes(mes, -1)}-01`, fin.ultimoDiaMes(fin.moverMes(mes, -1))], antTxt: 'el mes anterior',
+    esActual: mes === fin.mesActual(), irActual: 'Ir al mes actual', archivo: mes };
+}
+
+function htmlPeriodoFin(p) {
+  const opcion = (v, t) => `<label><input type="radio" name="fperiodo" value="${v}" data-cambio="fperiodo" ${p.modo === v ? 'checked' : ''}><span>${t}</span></label>`;
+  return `
+    <div class="periodo-fin">
+      <div class="segmentado" role="radiogroup" aria-label="Ver por">${opcion('mes', 'Mes')}${opcion('semana', 'Semana')}${opcion('rango', 'Rango de fechas')}</div>
+    </div>
+    ${p.modo === 'rango' ? `
+      <div class="rango-fechas">
+        <label class="campo"><span>Desde</span><input type="date" name="fdesde" value="${p.desde}" max="${p.hasta}" data-cambio="frango"></label>
+        <label class="campo"><span>Hasta</span><input type="date" name="fhasta" value="${p.hasta}" min="${p.desde}" data-cambio="frango"></label>
+      </div>
+      <div class="rango-rapido">
+        <button class="filtro" data-accion="frango-rapido" data-valor="7">Últimos 7 días</button>
+        <button class="filtro" data-accion="frango-rapido" data-valor="30">Últimos 30 días</button>
+        <button class="filtro" data-accion="frango-rapido" data-valor="90">Últimos 3 meses</button>
+        <button class="filtro" data-accion="frango-rapido" data-valor="anio">Este año</button>
+      </div>
+      <p class="rango-titulo"><b>${p.titulo}</b> · ${p.dias} día${p.dias > 1 ? 's' : ''}</p>`
+    : `
+      <div class="mes-nav">
+        <button class="btn-icono" data-accion="fmes" data-valor="-1" aria-label="${p.modo === 'semana' ? 'Semana' : 'Mes'} anterior">${I.izq}</button>
+        <h2>${p.modo === 'semana' ? `<small>Semana</small>${p.titulo}` : p.titulo}</h2>
+        <button class="btn-icono" data-accion="fmes" data-valor="1" aria-label="${p.modo === 'semana' ? 'Semana' : 'Mes'} siguiente">${I.der}</button>
+        ${!p.esActual ? `<button class="btn btn-texto" data-accion="fmes" data-valor="0">${p.irActual}</button>` : ''}
+      </div>`}`;
+}
+
+function htmlMes(movs) {
+  const p = periodoFin();
+  const h = hoy();
+  const r = fin.resumenRango(movs, p.desde, p.hasta);
   const base = fin.saldoBase(movs);
-  const disp = fin.disponible(movs, mes);
-  const ant = fin.resumenMes(movs, fin.moverMes(mes, -1));
+  const incluyeHoy = p.desde <= h && h <= p.hasta;
+  const disp = fin.disponibleAl(movs, incluyeHoy ? h : p.hasta);
+  const ant = fin.resumenRango(movs, ...p.ant);
   let comparacion = '';
   if (ant.gastos > 0 && r.gastos > 0) {
     const dif = Math.round(((r.gastos - ant.gastos) / ant.gastos) * 100);
-    comparacion = dif === 0 ? 'Gastaste lo mismo que el mes anterior.' : `Gastaste ${Math.abs(dif)}% ${dif > 0 ? 'más' : 'menos'} que el mes anterior.`;
+    comparacion = dif === 0 ? `Gastaste lo mismo que ${p.antTxt}.` : `Gastaste ${Math.abs(dif)}% ${dif > 0 ? 'más' : 'menos'} que ${p.antTxt}.`;
   }
+  // Promedio diario: días transcurridos del periodo (hasta hoy si el periodo sigue en curso)
+  const diasCorridos = p.desde > h ? 0 : fin.diasEntre(p.desde, p.hasta < h ? p.hasta : h) + 1;
+  const promedio = r.gastos > 0 && diasCorridos > 1 ? `Promedio de gasto: <b>${fin.pesos(r.gastos / diasCorridos)}</b> por día.` : '';
   const max = r.categorias[0]?.[1] || 1;
   // Colores distintos por categoría según su peso en el mes
   const colores = new Map(r.categorias.map(([c], i) => [c, colorDeCategoria(c, 'gasto') || COLORES[i % COLORES.length]]));
@@ -944,25 +1005,21 @@ function htmlMes(movs) {
     porDia.get(m.fecha).push(m);
   }
   return `
-    <div class="mes-nav">
-      <button class="btn-icono" data-accion="fmes" data-valor="-1" aria-label="Mes anterior">${I.izq}</button>
-      <h2>${fin.nombreMes(mes)}</h2>
-      <button class="btn-icono" data-accion="fmes" data-valor="1" aria-label="Mes siguiente">${I.der}</button>
-      ${mes !== fin.mesActual() ? `<button class="btn btn-texto" data-accion="fmes" data-valor="0">Ir al mes actual</button>` : ''}
-    </div>
+    ${htmlPeriodoFin(p)}
     <dl class="resumen-mes">
-      <div><dt>Ingresos del mes</dt><dd class="monto-ingreso">${fin.pesos(r.ingresos)}</dd></div>
-      <div><dt>Gastos del mes</dt><dd class="monto-gasto">${fin.pesos(r.gastos)}</dd></div>
+      <div><dt>Ingresos ${p.de}</dt><dd class="monto-ingreso">${fin.pesos(r.ingresos)}</dd></div>
+      <div><dt>Gastos ${p.de}</dt><dd class="monto-gasto">${fin.pesos(r.gastos)}</dd></div>
       ${disp !== null
-        ? `<div class="disponible"><dt>Disponible ${mes === fin.mesActual() ? 'hoy' : 'al cierre del mes'}</dt><dd class="${disp < 0 ? 'negativo' : ''}">${fin.pesos(disp)}</dd>
+        ? `<div class="disponible"><dt>Disponible ${incluyeHoy ? 'hoy' : 'al cierre ' + p.de}</dt><dd class="${disp < 0 ? 'negativo' : ''}">${fin.pesos(disp)}</dd>
             <button class="btn-base" data-accion="saldo-base">Saldo inicial ${fin.pesos(base.monto)} ${base.fecha === hoy() ? 'hoy' : 'el ' + fechaAmigable(base.fecha).toLowerCase()} · Cambiar</button></div>`
         : base
-          ? `<div class="disponible"><dt>Balance del mes</dt><dd class="${r.balance < 0 ? 'negativo' : ''}">${fin.pesos(r.balance)}</dd>
-              <span class="btn-base">Este mes es anterior a tu saldo inicial</span></div>`
+          ? `<div class="disponible"><dt>Balance ${p.de}</dt><dd class="${r.balance < 0 ? 'negativo' : ''}">${fin.pesos(r.balance)}</dd>
+              <span class="btn-base">${p.modo === 'mes' ? 'Este mes es anterior' : p.modo === 'semana' ? 'Esta semana es anterior' : 'Estas fechas son anteriores'} a tu saldo inicial</span></div>`
           : `<div class="disponible sin-base"><dt>Disponible</dt><dd>¿Cuánto tienes hoy?</dd>
               <button class="btn" data-accion="saldo-base">Ingresar saldo actual</button></div>`}
     </dl>
-    ${disp !== null ? `<p class="ayuda">Balance del mes: <b class="${r.balance < 0 ? 'monto-gasto' : 'monto-ingreso'}">${r.balance < 0 ? '−' : '+'}${fin.pesos(Math.abs(r.balance))}</b>${comparacion ? '. ' + comparacion : ''}</p>` : comparacion ? `<p class="ayuda">${comparacion}</p>` : ''}
+    ${disp !== null ? `<p class="ayuda">Balance ${p.de}: <b class="${r.balance < 0 ? 'monto-gasto' : 'monto-ingreso'}">${r.balance < 0 ? '−' : '+'}${fin.pesos(Math.abs(r.balance))}</b>.${comparacion ? ' ' + comparacion : ''}${promedio ? ' ' + promedio : ''}</p>`
+      : comparacion || promedio ? `<p class="ayuda">${[comparacion, promedio].filter(Boolean).join(' ')}</p>` : ''}
     <div class="fin-columnas">
       <section class="bloque"><h2>Movimientos <span class="cuenta">${r.delMes.length}</span></h2>
         ${porDia.size ? [...porDia].map(([f, arr]) => `
@@ -972,7 +1029,7 @@ function htmlMes(movs) {
             <span class="mov-texto"><b>${esc(m.descripcion || m.categoria || (m.clase === 'gasto' ? 'Gasto' : 'Ingreso'))}</b><small>${esc(m.categoria || '')}</small></span>
             <span class="${m.clase === 'gasto' ? 'monto-gasto' : 'monto-ingreso'}">${m.clase === 'gasto' ? '−' : '+'}${fin.pesos(m.monto)}</span>
           </button></li>`).join('')}</ul>`).join('')
-        : `<div class="vacio grande"><p>No hay movimientos en ${fin.nombreMes(mes).toLowerCase()}.</p>
+        : `<div class="vacio grande"><p>No hay movimientos ${p.modo === 'mes' ? 'en ' + p.titulo.toLowerCase() : p.modo === 'semana' ? 'en esta semana' : 'en estas fechas'}.</p>
             <div class="fila-botones"><button class="btn btn-primario" data-accion="nuevo-mov" data-valor="gasto">Registrar un gasto</button>
             <button class="btn" data-accion="nuevo-mov" data-valor="ingreso">Registrar un ingreso</button></div></div>`}
       </section>
@@ -982,9 +1039,9 @@ function htmlMes(movs) {
           <span class="cat-nombre"><i class="punto" style="--c:${colorCategoria(c)}"></i>${esc(c)}</span>
           <span class="cat-valor">${fin.pesos(v)} <small>${Math.round((v / r.gastos) * 100)}%</small></span>
           <span class="cat-barra"><span style="width:${(v / max) * 100}%;--c:${colorCategoria(c)}"></span></span></li>`).join('')}</ul>`
-        : '<p class="vacio">Aún no hay gastos este mes.</p>'}
+        : `<p class="vacio">Aún no hay gastos ${p.este}.</p>`}
         <button class="btn btn-texto" data-accion="categorias-fin">${I.lapiz}Gestionar categorías</button>
-        <button class="btn btn-texto" data-accion="exportar-csv">${I.exportar}Descargar movimientos del mes (.csv)</button>
+        <button class="btn btn-texto" data-accion="exportar-csv">${I.exportar}Descargar movimientos ${p.de} (.csv)</button>
       </aside>
     </div>`;
 }
@@ -1237,7 +1294,7 @@ async function renombrarEnUsos(tipo, viejo, nuevo) {
 function abrirMovimiento(id, clase = 'gasto') {
   const m = id ? db.obtener('movimientos', id) : {
     id: uid(), clase, monto: 0, categoria: clase === 'gasto' ? 'Alimentación' : 'Salario', descripcion: '',
-    fecha: ui.fmes === fin.mesActual() ? hoy() : ui.fmes + '-01',
+    fecha: (() => { const p = periodoFin(); return p.desde <= hoy() && hoy() <= p.hasta ? hoy() : p.desde; })(),
   };
   abrirDialogo(`
     <form method="dialog" class="formulario" data-form="movimiento" data-id="${m.id}">
@@ -2331,7 +2388,16 @@ async function alHacerClic(ev) {
     case 'copiar': try { await navigator.clipboard.writeText(valor); toast('Copiado'); } catch { toast('No se pudo copiar; selecciónalo y cópialo a mano.'); } return;
     // Finanzas
     case 'fpestana': ui.fpestana = valor; return render();
-    case 'fmes': ui.fmes = Number(valor) === 0 ? fin.mesActual() : fin.moverMes(ui.fmes, Number(valor)); return render();
+    case 'fmes':
+      if (ui.fperiodo === 'semana') ui.fsemana = Number(valor) === 0 ? fin.inicioSemana(hoy()) : fin.addDias(ui.fsemana, 7 * Number(valor));
+      else ui.fmes = Number(valor) === 0 ? fin.mesActual() : fin.moverMes(ui.fmes, Number(valor));
+      return render();
+    case 'frango-rapido': {
+      const h = hoy();
+      const desde = valor === 'anio' ? h.slice(0, 4) + '-01-01' : fin.addDias(h, -(Number(valor) - 1));
+      fijarRango(desde, h);
+      return render();
+    }
     case 'nuevo-mov': return abrirMovimiento(null, valor);
     case 'editar-mov': return abrirMovimiento(id);
     case 'eliminar-mov': {
@@ -2390,9 +2456,10 @@ async function alHacerClic(ev) {
       return toast('Deuda eliminada', { texto: 'Deshacer', fn: () => db.restaurar('deudas', id) });
     }
     case 'exportar-csv': {
-      const movs = fin.reales(db.lista('movimientos')).filter(m => fin.mesDe(m.fecha) === ui.fmes);
+      const per = periodoFin();
+      const movs = fin.reales(db.lista('movimientos')).filter(m => m.fecha >= per.desde && m.fecha <= per.hasta);
       if (!movs.length) return toast('No hay movimientos en este mes.');
-      descargar(`movimientos-${ui.fmes}.csv`, new Blob([fin.movimientosCSV(movs)], { type: 'text/csv;charset=utf-8' }));
+      descargar(`movimientos-${per.archivo}.csv`, new Blob([fin.movimientosCSV(movs)], { type: 'text/csv;charset=utf-8' }));
       return toast(`${movs.length} movimientos descargados`);
     }
   }
@@ -2466,8 +2533,12 @@ document.addEventListener('submit', async ev => {
     cerrarDialogo();
     const m = { ...previo, clase: fd.get('clase'), monto, categoria: fd.get('categoria') === '__nueva' ? '' : fd.get('categoria'), fecha: fd.get('fecha') || hoy(), descripcion: fd.get('descripcion').trim() };
     await db.guardar('movimientos', m);
-    if (fin.mesDe(m.fecha) !== ui.fmes) ui.fmes = fin.mesDe(m.fecha);
-    return toast(previo.clase ? 'Cambios guardados' : `${m.clase === 'gasto' ? 'Gasto' : 'Ingreso'} de ${fin.pesos(monto)} registrado`);
+    const per = periodoFin();
+    const fuera = m.fecha < per.desde || m.fecha > per.hasta;
+    if (fuera && per.modo === 'mes') ui.fmes = fin.mesDe(m.fecha);
+    if (fuera && per.modo === 'semana') ui.fsemana = fin.inicioSemana(m.fecha);
+    const aviso = fuera && per.modo === 'rango' ? ' (queda fuera de las fechas que estás viendo)' : '';
+    return toast((previo.clase ? 'Cambios guardados' : `${m.clase === 'gasto' ? 'Gasto' : 'Ingreso'} de ${fin.pesos(monto)} registrado`) + aviso);
   }
   if (tipo === 'plantilla') {
     const fd = new FormData(f);
@@ -2501,7 +2572,7 @@ document.addEventListener('submit', async ev => {
     cerrarDialogo();
     // Un solo saldo inicial: se actualiza el existente
     await db.guardar('movimientos', { ...(previa || { id: uid() }), clase: 'base', monto, fecha, categoria: '', descripcion: 'Saldo inicial', creadoEn: Date.now() });
-    ui.fmes = fin.mesActual();
+    ui.fmes = fin.mesActual(); ui.fsemana = fin.inicioSemana(hoy());
     return toast(`Saldo inicial guardado: ${fin.pesos(monto)}`);
   }
   if (tipo === 'ahorro') {
@@ -2658,6 +2729,17 @@ document.addEventListener('change', async ev => {
   if (c === 'tipo-aporte') { const e = $('#txt-registrar'); if (e) e.textContent = t.value === 'agregar' ? 'Descontarlo del disponible (se registra como gasto «Ahorro»)' : 'Sumarlo al disponible (se registra como ingreso)'; }
   if (c === 'clase-mov') { const sel = $('#dlg select[name=categoria]'); if (sel) sel.innerHTML = opcionesCategorias(t.value); }
   if (c === 'tipo-catfin') abrirCategoriasFin(t.value);
+  if (c === 'fperiodo') {
+    ui.fperiodo = t.value; localStorage.setItem('ga-fperiodo', t.value);
+    // Al pasar a semana o rango, partir del mes que se estaba viendo
+    if (t.value === 'semana') ui.fsemana = fin.inicioSemana(ui.fmes === fin.mesActual() ? hoy() : `${ui.fmes}-04`);
+    return render();
+  }
+  if (c === 'frango') {
+    const d = $('#vista input[name=fdesde]')?.value, hs = $('#vista input[name=fhasta]')?.value;
+    if (d && hs) { fijarRango(d, hs); render(); }
+    return;
+  }
   if (t.name === 'categoria' && t.value === '__nueva' && t.closest('[data-form=movimiento]')) {
     const clase = $('#dlg input[name=clase]:checked')?.value || 'gasto';
     const nombre = prompt(`Nombre de la nueva categoría de ${clase === 'gasto' ? 'gasto' : 'ingreso'}:`);
