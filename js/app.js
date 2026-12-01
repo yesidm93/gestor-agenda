@@ -46,6 +46,7 @@ const ui = {
   seleccion: null,
   catTablero: null,
   verTodasTerminadas: false,
+  tipoCatFin: 'gasto',
   visibles: [],
 };
 
@@ -700,7 +701,7 @@ function abrirTarea(id, valores = {}) {
         <div class="fila-campos">
           <label class="campo"><span>Valor a pagar (opcional)</span><input name="pagoMonto" inputmode="numeric" data-monto placeholder="$ 0" value="${t.pago?.monto ? fin.numero(t.pago.monto) : ''}" autocomplete="off"></label>
           <label class="campo"><span>Categoría del gasto</span><select name="pagoCategoria">
-            ${fin.CATEGORIAS_GASTO.map(c => `<option ${c === (t.pago?.categoria || 'Servicios') ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
+            ${[...new Set([...nombresCategorias('gasto'), ...(t.pago?.categoria ? [t.pago.categoria] : [])])].map(c => `<option ${c === (t.pago?.categoria || 'Servicios') ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
         </div>
         <p class="ayuda">Si pones un valor, al marcarla como hecha te pregunta cuánto pagaste y lo registra en Finanzas.</p>
       </section>
@@ -808,7 +809,7 @@ function abrirPagoTarea(t) {
         <button type="button" class="btn-icono" data-accion="cerrar-dialogo" aria-label="Cerrar">${I.cerrar}</button></header>
       <label class="campo"><span>¿Cuánto pagaste?</span><input name="monto" class="monto-grande" inputmode="numeric" data-monto value="${fin.numero(t.pago.monto)}" autocomplete="off"></label>
       <label class="campo"><span>Categoría</span><select name="categoria">
-        ${fin.CATEGORIAS_GASTO.map(c => `<option ${c === (t.pago.categoria || 'Servicios') ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
+        ${[...new Set([...nombresCategorias('gasto'), t.pago.categoria || 'Servicios'])].map(c => `<option ${c === (t.pago.categoria || 'Servicios') ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
       <footer class="dlg-pie">
         <button type="submit" class="btn" name="modo" value="sin">Solo marcar hecha</button>
         <span class="separador"></span>
@@ -901,6 +902,7 @@ async function revisarAvisos() {
 const colorCategoria = c => COLORES[Math.abs([...String(c)].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) | 0, 7)) % COLORES.length];
 
 function vistaFinanzas() {
+  if (!vistaFinanzas.preparado) { vistaFinanzas.preparado = true; prepararCategoriasFin(); }
   const movs = db.lista('movimientos');
   const deudas = db.lista('deudas');
   const ahorros = db.lista('ahorros');
@@ -934,8 +936,8 @@ function htmlMes(movs) {
   }
   const max = r.categorias[0]?.[1] || 1;
   // Colores distintos por categoría según su peso en el mes
-  const colores = new Map(r.categorias.map(([c], i) => [c, COLORES[i % COLORES.length]]));
-  const colorCategoria = c => colores.get(c) || COLORES[COLORES.length - 1];
+  const colores = new Map(r.categorias.map(([c], i) => [c, colorDeCategoria(c, 'gasto') || COLORES[i % COLORES.length]]));
+  const colorCategoria = c => colores.get(c) || colorDeCategoria(c, 'ingreso') || colorDeCategoria(c, 'gasto') || COLORES[COLORES.length - 1];
   const porDia = new Map();
   for (const m of r.delMes.sort((a, b) => b.fecha.localeCompare(a.fecha) || (b.creadoEn || 0) - (a.creadoEn || 0))) {
     if (!porDia.has(m.fecha)) porDia.set(m.fecha, []);
@@ -981,6 +983,7 @@ function htmlMes(movs) {
           <span class="cat-valor">${fin.pesos(v)} <small>${Math.round((v / r.gastos) * 100)}%</small></span>
           <span class="cat-barra"><span style="width:${(v / max) * 100}%;--c:${colorCategoria(c)}"></span></span></li>`).join('')}</ul>`
         : '<p class="vacio">Aún no hay gastos este mes.</p>'}
+        <button class="btn btn-texto" data-accion="categorias-fin">${I.lapiz}Gestionar categorías</button>
         <button class="btn btn-texto" data-accion="exportar-csv">${I.exportar}Descargar movimientos del mes (.csv)</button>
       </aside>
     </div>`;
@@ -1118,10 +1121,109 @@ function abrirAporte(id) {
   setTimeout(() => $('#dlg input[name=monto]')?.focus(), 50);
 }
 
+// ---------------------------------------------------------------------
+//  Categorías de gastos e ingresos (editables; se guardan como movimientos
+//  de clase 'categoria' para que se sincronicen sin cambiar la base de datos)
+// ---------------------------------------------------------------------
+function categoriasFin(tipo) {
+  const vistos = new Set();
+  return db.lista('movimientos').filter(m => m.clase === 'categoria' && m.tipoCat === tipo)
+    .sort((a, b) => (a.orden ?? 0) - (b.orden ?? 0) || (a.creadoEn || 0) - (b.creadoEn || 0))
+    .filter(c => { const k = norm(c.nombre); if (vistos.has(k)) return false; vistos.add(k); return true; });
+}
+const nombresCategorias = tipo => categoriasFin(tipo).map(c => c.nombre);
+const colorDeCategoria = (nombre, tipo = 'gasto') => categoriasFin(tipo).find(c => norm(c.nombre) === norm(nombre))?.color || null;
+
+/** Crea las categorías iniciales una sola vez y quita repetidas (p. ej. creadas en dos dispositivos) */
+async function prepararCategoriasFin() {
+  const todas = db.lista('movimientos').filter(m => m.clase === 'categoria');
+  if (!todas.length && !localStorage.getItem('ga-catfin-v1')) {
+    const crear = (lista, tipo) => lista.map((nombre, i) => ({ id: uid(), clase: 'categoria', tipoCat: tipo, nombre, color: COLORES[i % COLORES.length], orden: i, fecha: hoy(), monto: 0 }));
+    await db.guardarVarios('movimientos', [...crear(fin.CATEGORIAS_GASTO, 'gasto'), ...crear(fin.CATEGORIAS_INGRESO, 'ingreso')]);
+  }
+  localStorage.setItem('ga-catfin-v1', '1');
+  const vistos = new Map(), sobran = [];
+  for (const c of todas.sort((a, b) => (a.creadoEn || 0) - (b.creadoEn || 0))) {
+    const k = c.tipoCat + '|' + norm(c.nombre);
+    if (vistos.has(k)) sobran.push({ ...c, eliminado: true }); else vistos.set(k, c);
+  }
+  if (sobran.length) await db.guardarVarios('movimientos', sobran);
+}
+
 function opcionesCategorias(clase, actual) {
-  const lista = clase === 'ingreso' ? fin.CATEGORIAS_INGRESO : fin.CATEGORIAS_GASTO;
-  const todas = actual && !lista.includes(actual) ? [...lista, actual] : lista;
-  return todas.map(c => `<option ${c === actual ? 'selected' : ''}>${esc(c)}</option>`).join('');
+  const lista = nombresCategorias(clase === 'ingreso' ? 'ingreso' : 'gasto');
+  const todas = actual && !lista.some(n => norm(n) === norm(actual)) ? [...lista, actual] : lista;
+  return todas.map(c => `<option ${norm(c) === norm(actual || '') ? 'selected' : ''}>${esc(c)}</option>`).join('')
+    + '<option value="__nueva">+ Nueva categoría…</option>';
+}
+
+async function crearCategoriaFin(tipo, nombre, color = null) {
+  nombre = String(nombre || '').trim();
+  if (!nombre) return null;
+  const existe = categoriasFin(tipo).find(c => norm(c.nombre) === norm(nombre));
+  if (existe) return existe.nombre;
+  const usados = new Set(categoriasFin(tipo).map(c => c.color));
+  await db.guardar('movimientos', { id: uid(), clase: 'categoria', tipoCat: tipo, nombre, color: color || COLORES.find(c => !usados.has(c)) || COLORES[0], orden: categoriasFin(tipo).length, fecha: hoy(), monto: 0 });
+  return nombre;
+}
+
+function abrirCategoriasFin(tipo = ui.tipoCatFin || 'gasto') {
+  ui.tipoCatFin = tipo;
+  const cats = categoriasFin(tipo);
+  const usos = new Map();
+  for (const m of fin.reales(db.lista('movimientos'))) if (m.clase === tipo) usos.set(norm(m.categoria), (usos.get(norm(m.categoria)) || 0) + 1);
+  abrirDialogo(`
+    <div class="formulario">
+      <header class="dlg-cabecera"><h2>Categorías</h2>
+        <button type="button" class="btn-icono" data-accion="cerrar-dialogo" aria-label="Cerrar">${I.cerrar}</button></header>
+      <div class="segmentado" role="radiogroup" aria-label="Tipo de categoría">
+        <label><input type="radio" name="tipo-catfin" value="gasto" data-cambio="tipo-catfin" ${tipo === 'gasto' ? 'checked' : ''}><span>De gastos</span></label>
+        <label><input type="radio" name="tipo-catfin" value="ingreso" data-cambio="tipo-catfin" ${tipo === 'ingreso' ? 'checked' : ''}><span>De ingresos</span></label>
+      </div>
+      <ul class="lista-catfin">${cats.map(c => `<li>
+        <button class="catfin-item" data-accion="editar-catfin" data-id="${c.id}">
+          <i class="punto grande" style="--c:${c.color}"></i><span>${esc(c.nombre)}</span>
+          <small>${usos.get(norm(c.nombre)) ? `${usos.get(norm(c.nombre))} mov.` : ''}</small>${I.lapiz}
+        </button></li>`).join('')}</ul>
+      <form class="sub-agregar" data-form="catfin-nueva" data-tipo="${tipo}">
+        <input name="nombre" placeholder="Nueva categoría de ${tipo === 'gasto' ? 'gasto' : 'ingreso'}" autocomplete="off" aria-label="Nombre de la nueva categoría">
+        <button class="btn btn-primario" type="submit">${I.mas}Agregar</button>
+      </form>
+    </div>`);
+}
+
+function abrirCatFin(id) {
+  const c = db.obtener('movimientos', id);
+  if (!c) return;
+  const usos = fin.reales(db.lista('movimientos')).filter(m => m.clase === c.tipoCat && norm(m.categoria) === norm(c.nombre)).length;
+  abrirDialogo(`
+    <form method="dialog" class="formulario" data-form="catfin" data-id="${c.id}">
+      <header class="dlg-cabecera"><h2>Editar categoría</h2>
+        <button type="button" class="btn-icono" data-accion="volver-catfin" aria-label="Volver">${I.atras}</button></header>
+      <label class="campo"><span>Nombre</span><input name="nombre" required value="${esc(c.nombre)}" autocomplete="off"></label>
+      <fieldset class="campo colores"><legend>Color</legend>
+        ${COLORES.map(col => `<label><input type="radio" name="color" value="${col}" ${col === c.color ? 'checked' : ''}><span style="--c:${col}" aria-label="Color ${col}"></span></label>`).join('')}
+      </fieldset>
+      ${usos ? `<p class="ayuda">${usos} movimiento${usos > 1 ? 's usan' : ' usa'} esta categoría. Si cambias el nombre, ${usos > 1 ? 'se actualizan' : 'se actualiza'} también.</p>` : ''}
+      <footer class="dlg-pie">
+        <button type="button" class="btn btn-peligro" data-accion="eliminar-catfin" data-id="${c.id}">${I.basura}Eliminar</button>
+        <span class="separador"></span>
+        <button type="button" class="btn" data-accion="volver-catfin">Cancelar</button>
+        <button type="submit" class="btn btn-primario">Guardar cambios</button>
+      </footer>
+    </form>`);
+}
+
+/** Cambia el nombre de una categoría en todos los movimientos y pagos de tareas que la usan */
+async function renombrarEnUsos(tipo, viejo, nuevo) {
+  if (norm(viejo) === norm(nuevo) && viejo === nuevo) return 0;
+  const movs = fin.reales(db.lista('movimientos')).filter(m => m.clase === tipo && norm(m.categoria) === norm(viejo)).map(m => ({ ...m, categoria: nuevo }));
+  if (movs.length) await db.guardarVarios('movimientos', movs);
+  if (tipo === 'gasto') {
+    const tareas = db.lista('tareas').filter(t => t.pago && norm(t.pago.categoria) === norm(viejo)).map(t => ({ ...t, pago: { ...t.pago, categoria: nuevo } }));
+    if (tareas.length) await db.guardarVarios('tareas', tareas);
+  }
+  return movs.length;
 }
 
 function abrirMovimiento(id, clase = 'gasto') {
@@ -2231,6 +2333,21 @@ async function alHacerClic(ev) {
     }
     case 'nueva-deuda': return abrirDeuda();
     case 'saldo-base': return abrirSaldoBase();
+    case 'categorias-fin': return abrirCategoriasFin('gasto');
+    case 'editar-catfin': return abrirCatFin(id);
+    case 'volver-catfin': return abrirCategoriasFin();
+    case 'eliminar-catfin': {
+      const c = db.obtener('movimientos', id);
+      if (!c) return;
+      const reemplazo = c.tipoCat === 'gasto' ? 'Otros' : 'Otros ingresos';
+      const usos = fin.reales(db.lista('movimientos')).filter(m => m.clase === c.tipoCat && norm(m.categoria) === norm(c.nombre)).length;
+      const destino = norm(c.nombre) === norm(reemplazo) ? 'Sin categoría' : reemplazo;
+      if (!confirm(`¿Eliminar «${c.nombre}»?${usos ? ` Sus ${usos} movimiento${usos > 1 ? 's pasarán' : ' pasará'} a «${destino}».` : ''}`)) return;
+      if (usos) { if (destino !== 'Sin categoría') await crearCategoriaFin(c.tipoCat, destino); await renombrarEnUsos(c.tipoCat, c.nombre, destino === 'Sin categoría' ? '' : destino); }
+      await db.eliminar('movimientos', id);
+      toast(`Categoría «${c.nombre}» eliminada`);
+      return abrirCategoriasFin(c.tipoCat);
+    }
     case 'nuevo-ahorro': return abrirAhorro();
     case 'editar-ahorro': return abrirAhorro(id);
     case 'aporte-ahorro': return abrirAporte(id);
@@ -2265,7 +2382,7 @@ async function alHacerClic(ev) {
       return toast('Deuda eliminada', { texto: 'Deshacer', fn: () => db.restaurar('deudas', id) });
     }
     case 'exportar-csv': {
-      const movs = db.lista('movimientos').filter(m => fin.mesDe(m.fecha) === ui.fmes);
+      const movs = fin.reales(db.lista('movimientos')).filter(m => fin.mesDe(m.fecha) === ui.fmes);
       if (!movs.length) return toast('No hay movimientos en este mes.');
       descargar(`movimientos-${ui.fmes}.csv`, new Blob([fin.movimientosCSV(movs)], { type: 'text/csv;charset=utf-8' }));
       return toast(`${movs.length} movimientos descargados`);
@@ -2339,7 +2456,7 @@ document.addEventListener('submit', async ev => {
     if (!monto) return toast('Escribe el valor.');
     const previo = db.obtener('movimientos', f.dataset.id) || { id: f.dataset.id };
     cerrarDialogo();
-    const m = { ...previo, clase: fd.get('clase'), monto, categoria: fd.get('categoria'), fecha: fd.get('fecha') || hoy(), descripcion: fd.get('descripcion').trim() };
+    const m = { ...previo, clase: fd.get('clase'), monto, categoria: fd.get('categoria') === '__nueva' ? '' : fd.get('categoria'), fecha: fd.get('fecha') || hoy(), descripcion: fd.get('descripcion').trim() };
     await db.guardar('movimientos', m);
     if (fin.mesDe(m.fecha) !== ui.fmes) ui.fmes = fin.mesDe(m.fecha);
     return toast(previo.clase ? 'Cambios guardados' : `${m.clase === 'gasto' ? 'Gasto' : 'Ingreso'} de ${fin.pesos(monto)} registrado`);
@@ -2349,6 +2466,24 @@ document.addEventListener('submit', async ev => {
     const previa = notaPlantilla() || { id: uid(), plantilla: 'clase', etiquetas: [], areaId: null };
     await db.guardar('notas', { ...previa, titulo: fd.get('titulo').trim() || PLANTILLA_ORIGINAL.titulo, contenido: fd.get('contenido') });
     return toast('Plantilla guardada');
+  }
+  if (tipo === 'catfin-nueva') {
+    const nombre = new FormData(f).get('nombre');
+    const creada = await crearCategoriaFin(f.dataset.tipo, nombre);
+    if (creada) toast(`Categoría «${creada}» lista`);
+    return abrirCategoriasFin(f.dataset.tipo);
+  }
+  if (tipo === 'catfin') {
+    const fd = new FormData(f);
+    const c = db.obtener('movimientos', f.dataset.id);
+    const nombre = fd.get('nombre').trim();
+    if (!nombre) return;
+    const otra = categoriasFin(c.tipoCat).find(x => x.id !== c.id && norm(x.nombre) === norm(nombre));
+    if (otra) return toast(`Ya existe una categoría «${otra.nombre}».`);
+    const n = await renombrarEnUsos(c.tipoCat, c.nombre, nombre);
+    await db.guardar('movimientos', { ...c, nombre, color: fd.get('color') || c.color });
+    toast(n ? `Categoría actualizada en ${n} movimiento${n > 1 ? 's' : ''}` : 'Categoría actualizada');
+    return abrirCategoriasFin(c.tipoCat);
   }
   if (tipo === 'saldo-base') {
     const fd = new FormData(f);
@@ -2499,7 +2634,7 @@ document.addEventListener('input', ev => {
 
 document.addEventListener('change', async ev => {
   const t = ev.target;
-  const c = t.dataset.cambio;
+  const c = t.dataset?.cambio;
   if (c === 'area-filtro') { ui.areaId = t.value || null; render(); }
   if (c === 'cuaderno-nota') { const n = db.obtener('notas', ui.notaId); await db.guardar('notas', { ...n, areaId: t.value || null }, { silencioso: true }); }
   if (c === 'modo-tareas') { localStorage.setItem('ga-tareas-modo', t.value); render(); }
@@ -2514,6 +2649,14 @@ document.addEventListener('change', async ev => {
   }
   if (c === 'tipo-aporte') { const e = $('#txt-registrar'); if (e) e.textContent = t.value === 'agregar' ? 'Descontarlo del disponible (se registra como gasto «Ahorro»)' : 'Sumarlo al disponible (se registra como ingreso)'; }
   if (c === 'clase-mov') { const sel = $('#dlg select[name=categoria]'); if (sel) sel.innerHTML = opcionesCategorias(t.value); }
+  if (c === 'tipo-catfin') abrirCategoriasFin(t.value);
+  if (t.name === 'categoria' && t.value === '__nueva' && t.closest('[data-form=movimiento]')) {
+    const clase = $('#dlg input[name=clase]:checked')?.value || 'gasto';
+    const nombre = prompt(`Nombre de la nueva categoría de ${clase === 'gasto' ? 'gasto' : 'ingreso'}:`);
+    const creada = nombre ? await crearCategoriaFin(clase, nombre) : null;
+    t.innerHTML = opcionesCategorias(clase, creada || nombresCategorias(clase)[0]);
+    if (creada) toast(`Categoría «${creada}» creada`);
+  }
 });
 
 $('#dlg').addEventListener('close', () => { if (ui.vista !== 'notas') render(); });

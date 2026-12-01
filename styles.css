@@ -948,3 +948,11 @@ body.arrastrando-tarjeta .tablero { scroll-snap-type: none; }
 .resumen-deuda dd { margin: 0; font-weight: 700; text-align: right; }
 .resumen-deuda dd small { font-weight: 400; color: var(--grafito); }
 .resumen-deuda .saldo { border-top: 1px solid var(--linea); padding-top: 6px; font-size: 1.05rem; }
+
+/* Categorías de finanzas */
+.lista-catfin { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; max-height: 50dvh; overflow-y: auto; }
+.catfin-item { width: 100%; display: flex; align-items: center; gap: 12px; padding: 10px 8px; border: 0; border-radius: var(--r-s); background: none; text-align: left; cursor: pointer; color: var(--tinta); }
+.catfin-item:hover { background: var(--suave); }
+.catfin-item span { flex: 1; }
+.catfin-item small { color: var(--grafito); font-size: var(--t-xs); }
+.catfin-item svg { width: 16px; height: 16px; color: var(--grafito); }
